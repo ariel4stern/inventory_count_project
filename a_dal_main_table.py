@@ -97,19 +97,21 @@ def create_main_table():
                 model_number TEXT NOT NULL,
                 mix TEXT NOT NULL,
                 count INTEGER NOT NULL,
-                floor TEXT NOT NULL,
-                locating_name TEXT NOT NULL,
-                locating_number INTEGER NOT NULL        
+                locating_data TEXT NOT NULL DEFAULT '[]'
                 )'''
     with get_connection() as conn:
         conn.execute(query)
+
 def get_model_by_model_and_mix(model_number:str, mix:str) -> Dict[str, Any] | None:
     query = '''SELECT * FROM main_inventory_count WHERE model_number = ? and mix = ?;'''
     with get_connection() as conn:
         row = conn.execute(query, (model_number, mix)).fetchone()
         if not row:
             return None
-        return dict(row)
+        row_dict = dict(row)
+        row_dict['locating_data'] = json.loads(row_dict['locating_data'])
+        return row_dict
+
 def get_main_table() -> List[Dict[str, Any]] | None:
     query = '''SELECT * FROM main_inventory_count;'''
     try:
@@ -117,70 +119,143 @@ def get_main_table() -> List[Dict[str, Any]] | None:
             rows = conn.execute(query).fetchall()
             if not rows:
                 return []
-            return [dict(row) for row in rows]
+
+            result = []
+            for row in rows:
+                row=dict(row)
+                row['locating_data'] = json.loads(row['locating_data'])
+                result.append(row)
+
+            return result
+
     except sqlite3.OperationalError as e:
         print(str(e))
         return None
 
-def floor_validation(floor_valid:str)->bool:
+def floor_validation(floor_valid:str) -> bool :
     floors_data = get_floors_json()
     if floors_data is None:
         create_floors_json(FLOORS)
         floors_data = get_floors_json()
     return floor_valid.lower().replace(" ","_") in floors_data['floors']
+
 def model_and_mix_existing(model_valid:str,mix_valid:str) -> bool:
     return isinstance(get_model_by_model_and_mix(model_valid,mix_valid),dict)
 
-def insert_row_main_table(model_number,mix,count,floor,locating_name,locating_number) -> int | None:
-    if not floor_validation(floor):
+def insert_row_main_table(model_number,mix,count,locating_data) -> int | None:
+    if not floor_validation(locating_data["locating_floor"]):
         print("floor is invalid")
         return None
+
     query='''
-    INSERT INTO main_inventory_count (model_number,mix,count,floor,locating_name,locating_number)
-    VALUES (?,?,?,?,?,?)'''
+    INSERT INTO main_inventory_count (model_number,mix,count,locating_data)
+    VALUES (?,?,?,?)'''
+    locating_data = json.dumps([locating_data])
     try:
         with get_connection() as conn:
-            conn.execute(query, (model_number,mix,count,floor,locating_name,locating_number))
+            conn.execute(query, (model_number,mix,count,locating_data))
             return True
 
     except sqlite3.IntegrityError as e:
         print(str(e))
         return 5
 
-def patch_row_main_table(model_number,mix,count,floor,locating_name,locating_number)->int:
-    if not floor_validation(floor):
-        print("floor is invalid")
-        return 4
-    if all(not x for x in [count, floor, locating_name, locating_number]):
+def patch_desktop_row_main_table(model_number,mix,count,locating_data,mode)->int:
+    to_patch = get_model_by_model_and_mix(model_number,mix)
+    if to_patch is None:
+        return 0
+
+    if locating_data['locating_floor'] is not None:
+        print("hey")
+        if not floor_validation(locating_data['locating_floor']):
+            print("floor is invalid")
+            return 1
+
+    if all(not x for x in [count, locating_data]):
         print("no parameters to patch main_table")
-        return 1
+        return 2
+
     query='''UPDATE main_inventory_count SET'''
     parameters = []
+
     if count is not None:
-        query+=" count = ?,"
+        if mode != "admin":
+            query+=" count = count + ?,"
+        else:
+            query+=" count = ?,"
         parameters.append(count)
-    if floor is not None:
-        query+=" floor = ?,"
-        parameters.append(floor)
-    if locating_name is not None:
-        query+=" locating_name = ?,"
-        parameters.append(locating_name)
-    if locating_number is not None:
-        query+=" locating_number = ?,"
-        parameters.append(locating_number)
+
+    if locating_data is not None:
+        current_locs = to_patch['locating_data'].copy()
+
+        if locating_data not in current_locs:
+            current_locs.append(locating_data)
+            query+=" locating_data = ?,"
+            locating_data = json.dumps(locating_data)
+            parameters.append(locating_data)
+
+        else:
+            print(f"locating data: {locating_data} already exists")
+
 
     query= query.rstrip(", ") + " WHERE model_number = ? and mix = ?;"
     parameters.append(model_number);parameters.append(mix)
     try:
         with get_connection() as conn:
-            cursor = conn.execute(query, parameters)
-            if cursor.rowcount == 0:
-                return 2
+            conn.execute(query, parameters)
+
     except sqlite3.IntegrityError as e:
         print(str(e))
         return 3
 
+    new_row = get_model_by_model_and_mix(model_number,mix)
+    if new_row == to_patch:
+        return 4
+
     return 5
+
+
+def update_location_main_table(locating_name,locating_number,locating_floor,model_number,mix,mode):
+    existing_model = get_model_by_model_and_mix(model_number,mix)
+    if existing_model is None:
+        return None
+
+
+    loc_data = existing_model['locating_data']
+
+    new_loc = {"locating_name":locating_name,
+               "locating_number":locating_number,
+               "locating_floor":locating_floor}
+
+    if mode == "add":
+        if new_loc not in loc_data:
+            loc_data.append(new_loc)
+
+    elif mode == "remove":
+
+        if new_loc not in loc_data:
+            return 5
+
+        loc_data.remove(new_loc)
+
+    else:
+        raise ValueError("mode must be 'add' or 'remove'")
+
+    loc_data_json = json.dumps(loc_data)
+
+    query='''UPDATE main_inventory_count SET locating_data = ? WHERE model_number = ? and mix = ?;'''
+    with get_connection() as conn:
+        cursor = conn.execute(
+            query,
+            (loc_data_json, model_number, mix)
+        )
+
+    up_version = get_model_by_model_and_mix(model_number,mix)
+    if up_version == existing_model:
+        return 3
+
+    return cursor.rowcount
+
 
 def delete_row_main_table(model_number,mix) -> bool:
     query = '''DELETE FROM main_inventory_count WHERE model_number = ? and mix = ?;'''
