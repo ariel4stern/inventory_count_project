@@ -39,6 +39,7 @@ credentials/
 *.db-journal
 *.db-wal
 *.db-shm
+*.json
 
 # ==========================================
 # IDE - PyCharm / IntelliJ / VS Code
