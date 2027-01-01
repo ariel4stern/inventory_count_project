@@ -1,6 +1,6 @@
 from fastapi import FastAPI
-from a_dal_main_table import create_main_table
-from a_router_main_table import main_table_router
+from dal_pages.a_dal_main_table import create_main_table
+from router_pages.a_router_main_table import main_table_router
 
 app = FastAPI()
 

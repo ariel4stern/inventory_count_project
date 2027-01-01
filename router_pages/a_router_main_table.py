@@ -1,4 +1,4 @@
-from typing import Optional, List
+from typing import Optional
 from fastapi import APIRouter, HTTPException
 from openpyxl.styles import Alignment
 from pydantic import BaseModel, Field
@@ -6,7 +6,7 @@ from openpyxl import load_workbook
 from pathlib import Path
 import pandas as pd
 
-from a_dal_main_table import (
+from dal_pages.a_dal_main_table import (
     model_and_mix_existing,
     get_main_table,
     get_model_by_model_and_mix,
@@ -38,11 +38,12 @@ class GetRowMainTable(BaseModel):
 class Location(BaseModel):
     locating_floor: str = Field(..., min_length=1, max_length=20)
     locating_name: str = Field(..., min_length=0, max_length=20)
-    locating_number: int = Field(..., gt=0)
+    locating_number: Optional[int] = Field(None, gt=0)
 
 class UpdateLocationMainTable(BaseModel):
     locating_name: str = Field(..., min_length=0, max_length=20)
     locating_number: int = Field(..., gt=0)
+    locating_floor: str = Field(..., min_length=1, max_length=20)
     model_number: str = Field(..., min_length=6, max_length=10)
     mix: str = Field(..., min_length=1, max_length=2)
     mode: str = Field(..., min_length=1, max_length=10)
@@ -58,7 +59,7 @@ class PatchRowMainTable(BaseModel):
     mix: str = Field(..., min_length=1, max_length=2)
     count: Optional[int] = Field(None, gt=0)
     locating_data: Optional[Location] = Field(None)
-    mode : str = Field("admin", min_length=1, max_length=10)
+    mode : Optional[str] = Field("admin", min_length=1, max_length=10)
 
 
 
@@ -109,6 +110,7 @@ def insert_row_main_table_router(to_insert: InsertRowMainTable):
         raise HTTPException(status_code=404, detail="Insert row failed(floor_valdition_error)")
     elif inserted_number == 5:
         raise HTTPException(status_code=404, detail="Insert row failed(exception)")
+
     return {
         "status": "success",
         "data": get_model_by_model_and_mix(model_number=to_insert.model_number,
@@ -125,27 +127,20 @@ def patch_row_main_table_desktop_router(to_patch: PatchRowMainTable):
     elif patched_number == 1:
         raise HTTPException(status_code=404, detail="Patch row failed(floor_valdition_error)")
 
-    elif patched_number == 2:
+    elif patched_number == 2 or patched_number == 3:
         raise HTTPException(status_code=404, detail="Patch row failed(no parameters field)")
 
-    elif patched_number == 3:
+    elif patched_number == 4:
         raise HTTPException(status_code=404, detail="Patch row failed(Integrity exception)")
 
-    elif patched_number == 4:
+    elif patched_number == 5:
         raise HTTPException(status_code=404, detail="Patch row failed(does not changed anything!)")
-
-
-
-
-
-
 
     return {
         "status": "success",
         "data": get_model_by_model_and_mix(model_number=to_patch.model_number,
                                            mix=to_patch.mix)
     }
-
 
 @main_table_router.delete("/delete")
 def delete_by_number_and_mix_router(to_delete: GetRowMainTable):
@@ -165,14 +160,16 @@ def delete_by_number_and_mix_router(to_delete: GetRowMainTable):
 @main_table_router.put("/update")
 def update_location_main_table_router(to_update: UpdateLocationMainTable):
     done = update_location_main_table(**to_update.model_dump())
-    if done is None:
-        raise HTTPException(status_code=404, detail="Update row failed(not such Model&Mix in main_table!)")
-    elif done == 5:
-        raise HTTPException(status_code=404, detail="Update row failed(Location does not exists!)")
+    if done == 1:
+        raise HTTPException(status_code=404, detail=f"Update row failed(not such model: {to_update.model_number} -{to_update.mix} ,in main_table!)")
+    elif done == 2:
+        raise HTTPException(status_code=404, detail=f"Update row failed(floor validation error {to_update.locating_floor} not in floors list)")
     elif done == 3:
+        raise HTTPException(status_code=404, detail="Update row failed(Location already exists Add -Failed!)")
+    elif done == 4:
+        raise HTTPException(status_code=404, detail="Update row failed(Location does not exists Remove -Failed!)")
+    elif done == 5:
         raise HTTPException(status_code=404, detail="Update row failed(nothing changed!)")
-    elif done == 0:
-        raise HTTPException(status_code=404, detail="Update row failed(main_table unknown)")
 
     return {
         "status": "success",
@@ -285,25 +282,29 @@ print(insert_row_main_table_router(to_insert=InsertRowMainTable(model_number='12
                                                                 count=12,
                                                                 locating_data=Location(locating_name='A', locating_number=1,locating_floor='קומה 2'))))
 
-# print(get_main_table())
-#
-# print(patch_row_main_table_desktop_router(to_patch=PatchRowMainTable(model_number='123456789',
-#                                                                           mix='A',
-#                                                                           count=14,
-#                                                                         mode='else',
-#                                                                           locating_data=Location(locating_name='A', locating_number=1,locating_floor='קומה 2')
-#                                                                             )))
+print(get_main_table())
+
+print(patch_row_main_table_desktop_router(to_patch=PatchRowMainTable(model_number='123456789',
+                                                                          mix='A',
+                                                                        mode='else',
+                                                                          locating_data=Location(locating_name='C', locating_number=1,locating_floor='קומה 2')
+                                                                            )))
+print(get_main_table())
 
 # print(update_location_main_table_router(to_update=UpdateLocationMainTable(model_number='123456789',
 #                                                                           mix='A',
 #                                                                           locating_name='B',
 #                                                                           locating_number=3,
-#                                                                           mode='add')))
-#
+#                                                                           mode='add',
+#                                                                           locating_floor='קומה 1')))
+
 # print(update_location_main_table_router(to_update=UpdateLocationMainTable(model_number='123456789',
 #                                                                           mix='A',
 #                                                                           locating_name='B',
 #                                                                           locating_number=3,
-#                                                                           mode='remove')))
+#                                                                           mode='remove',
+#
+#                                                                           locating_floor='ss')))
+#print(get_main_table())
 
 
